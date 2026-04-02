@@ -1,0 +1,169 @@
+{
+  "lockfile_version": "1",
+  "packages": {
+    "github:NixOS/nixpkgs/nixpkgs-unstable": {
+      "last_modified": "2026-04-02T01:59:51Z",
+      "resolved": "github:NixOS/nixpkgs/106eb93cbb9d4e4726bf6bc367a3114f7ed6b32f?lastModified=1775095191&narHash=sha256-CsqRiYbgQyv01LS0NlC7shwzhDhjNDQSrhBX8VuD3nM%3D"
+    },
+    "meson@latest": {
+      "last_modified": "2026-03-21T07:29:51Z",
+      "resolved": "github:NixOS/nixpkgs/09061f748ee21f68a089cd5d91ec1859cd93d0be#meson",
+      "source": "devbox-search",
+      "version": "1.10.1",
+      "systems": {
+        "aarch64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/agjh5y8i1rvlxxrln3aq6b8hcbsmjjrd-meson-1.10.1",
+              "default": true
+            },
+            {
+              "name": "dist",
+              "path": "/nix/store/jji76kzmzxcjkag6b51d324xmajchlpc-meson-1.10.1-dist"
+            }
+          ],
+          "store_path": "/nix/store/agjh5y8i1rvlxxrln3aq6b8hcbsmjjrd-meson-1.10.1"
+        },
+        "aarch64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/99yrxiiyhq8ir3467bkngmwzggw5h25q-meson-1.10.1",
+              "default": true
+            },
+            {
+              "name": "dist",
+              "path": "/nix/store/cqw739zc6cgl1p7nj0s57jqb8qzmarzz-meson-1.10.1-dist"
+            }
+          ],
+          "store_path": "/nix/store/99yrxiiyhq8ir3467bkngmwzggw5h25q-meson-1.10.1"
+        },
+        "x86_64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/bxy6755xiaaf4bxdb723dhz49ny29ch0-meson-1.10.1",
+              "default": true
+            },
+            {
+              "name": "dist",
+              "path": "/nix/store/bn296lgddzpsxlrygb9fxdcmphsjq3ml-meson-1.10.1-dist"
+            }
+          ],
+          "store_path": "/nix/store/bxy6755xiaaf4bxdb723dhz49ny29ch0-meson-1.10.1"
+        },
+        "x86_64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/4gs76qly5m4zfxrpindg20p4q4w1nj1z-meson-1.10.1",
+              "default": true
+            },
+            {
+              "name": "dist",
+              "path": "/nix/store/a05vfqksmi73vzdg5nj8cyq956x74mdh-meson-1.10.1-dist"
+            }
+          ],
+          "store_path": "/nix/store/4gs76qly5m4zfxrpindg20p4q4w1nj1z-meson-1.10.1"
+        }
+      }
+    },
+    "ninja@latest": {
+      "last_modified": "2025-11-23T21:50:36Z",
+      "resolved": "github:NixOS/nixpkgs/ee09932cedcef15aaf476f9343d1dea2cb77e261#ninja",
+      "source": "devbox-search",
+      "version": "1.13.1",
+      "systems": {
+        "aarch64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/6y79vrqachzns4pgl8r0j04b7g33hl52-ninja-1.13.1",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/6y79vrqachzns4pgl8r0j04b7g33hl52-ninja-1.13.1"
+        },
+        "aarch64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/jpwn5zii6bzpvf9dm4dw7cdvwychpxwz-ninja-1.13.1",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/jpwn5zii6bzpvf9dm4dw7cdvwychpxwz-ninja-1.13.1"
+        },
+        "x86_64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/82kdfnd09s2npwlsnqzak29nf592czr6-ninja-1.13.1",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/82kdfnd09s2npwlsnqzak29nf592czr6-ninja-1.13.1"
+        },
+        "x86_64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/nib1r4k4cqph7zjjnbfc1d6cbg11qr76-ninja-1.13.1",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/nib1r4k4cqph7zjjnbfc1d6cbg11qr76-ninja-1.13.1"
+        }
+      }
+    },
+    "patchelf@latest": {
+      "last_modified": "2026-03-21T07:29:51Z",
+      "resolved": "github:NixOS/nixpkgs/09061f748ee21f68a089cd5d91ec1859cd93d0be#patchelf",
+      "source": "devbox-search",
+      "version": "0.15.2",
+      "systems": {
+        "aarch64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/aw5fykp3fvillc36k0cn2j1cc1nbzbjk-patchelf-0.15.2",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/aw5fykp3fvillc36k0cn2j1cc1nbzbjk-patchelf-0.15.2"
+        },
+        "aarch64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/56dima09js5zsyxi3dhnkrhkffm3padq-patchelf-0.15.2",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/56dima09js5zsyxi3dhnkrhkffm3padq-patchelf-0.15.2"
+        },
+        "x86_64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/albqyvq8dfdjfs2ys2g1mwimnpkpnzh5-patchelf-0.15.2",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/albqyvq8dfdjfs2ys2g1mwimnpkpnzh5-patchelf-0.15.2"
+        },
+        "x86_64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/sj3f6y3j8m1831l0gqm1bsk1f46jzkfd-patchelf-0.15.2",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/sj3f6y3j8m1831l0gqm1bsk1f46jzkfd-patchelf-0.15.2"
+        }
+      }
+    }
+  }
+}
