@@ -1393,6 +1393,61 @@ on_fido2_pin_operation_reply (GMountOperation       *mount_operation,
 }
 
 /*
+ * fido2_send_notification:
+ *
+ * Sends a desktop notification via org.freedesktop.Notifications so the user
+ * knows to touch/insert their security key. This is the only reliable
+ * mechanism that works across all file managers and desktop environments —
+ * GMountOperation's show-unmount-progress signal is only handled by file
+ * managers during unmount/eject, not during mount.
+ *
+ * Fire-and-forget: errors are debug-logged and ignored.
+ */
+static void
+fido2_send_notification (const gchar *summary,
+                         const gchar *body)
+{
+  GDBusConnection *conn;
+  GVariantBuilder actions, hints;
+  GError *error = NULL;
+
+  conn = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
+  if (conn == NULL)
+    {
+      g_debug ("gvfsudisks2volume: cannot get session bus for notification: %s",
+               error->message);
+      g_clear_error (&error);
+      return;
+    }
+
+  g_variant_builder_init (&actions, G_VARIANT_TYPE ("as"));
+  g_variant_builder_init (&hints, G_VARIANT_TYPE ("a{sv}"));
+
+  g_dbus_connection_call (conn,
+                          "org.freedesktop.Notifications",
+                          "/org/freedesktop/Notifications",
+                          "org.freedesktop.Notifications",
+                          "Notify",
+                          g_variant_new ("(susssasa{sv}i)",
+                                         "gvfs-udisks2",       /* app_name     */
+                                         (guint32) 0,           /* replaces_id  */
+                                         "drive-harddisk",      /* app_icon     */
+                                         summary,
+                                         body ? body : "",
+                                         &actions,
+                                         &hints,
+                                         4000),                 /* expire ms    */
+                          G_VARIANT_TYPE ("(u)"),
+                          G_DBUS_CALL_FLAGS_NONE,
+                          -1,
+                          NULL,
+                          NULL,
+                          NULL);
+
+  g_object_unref (conn);
+}
+
+/*
  * do_unlock_with_tokens:
  *
  * Issues the UnlockWithTokens D-Bus call via the existing UDisksEncrypted
@@ -1976,17 +2031,12 @@ gvfs_udisks2_volume_mount (GVolume             *_volume,
 
           if (has_fido2_token (data->encrypted_to_unlock))
             {
-              if (data->mount_operation != NULL)
-                {
-                  gchar *message;
-                  /* Translators: %s is the description of the encrypted volume */
-                  message = g_strdup_printf (_("Insert or touch your security key to unlock \xe2\x80\x9c%s\xe2\x80\x9d."),
-                                             data->desc_of_encrypted_to_unlock);
-                  g_signal_emit_by_name (data->mount_operation,
-                                         "show-unmount-progress",
-                                         message, (gint64) -1, (gint64) 0);
-                  g_free (message);
-                }
+              gchar *body;
+              /* Translators: %s is the description of the encrypted volume */
+              body = g_strdup_printf (_("Insert or touch your security key to unlock \xe2\x80\x9c%s\xe2\x80\x9d."),
+                                      data->desc_of_encrypted_to_unlock);
+              fido2_send_notification (_("Security Key Required"), body);
+              g_free (body);
               do_unlock_with_tokens (task);
             }
           else
