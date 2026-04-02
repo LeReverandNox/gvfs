@@ -104,6 +104,10 @@ typedef struct MountData
   UDisksFilesystem *filesystem_to_mount;
 
   gboolean checked_keyring;
+
+  /* FIDO2 token unlock */
+  gchar    *fido2_pin;     /* PIN entered by user, NULL on first attempt */
+  gboolean  pin_prompted;  /* TRUE once the PIN dialog has been shown */
 } MountData;
 
 static void gvfs_udisks2_volume_volume_iface_init (GVolumeIface *iface);
@@ -991,6 +995,11 @@ mount_data_free (MountData *data)
   g_free (data->desc_of_encrypted_to_unlock);
   g_clear_object (&data->encrypted_to_unlock);
   g_clear_object (&data->filesystem_to_mount);
+#ifdef HAVE_KEYRING
+  secret_password_free (data->fido2_pin);
+#else
+  g_free (data->fido2_pin);
+#endif
   g_free (data);
 }
 
@@ -1160,6 +1169,255 @@ luks_store_passphrase_cb (GObject      *source,
 
 
 static void do_unlock (GTask *task);
+
+/* ---------------------------------------------------------------------------------------------------- */
+/* FIDO2 token unlock                                                                                   */
+/* ---------------------------------------------------------------------------------------------------- */
+
+/* Forward declarations for FIDO2 helpers */
+static void do_unlock_with_tokens (GTask *task);
+static void on_fido2_pin_operation_reply (GMountOperation       *mount_operation,
+                                          GMountOperationResult  result,
+                                          gpointer               user_data);
+static void on_mount_operation_aborted (GMountOperation *mount_operation,
+                                        gpointer         user_data);
+
+/*
+ * has_fido2_token:
+ *
+ * Reads the EnrolledTokenTypes property from the UDisksEncrypted proxy's
+ * D-Bus property cache and returns TRUE if "systemd-fido2" is present.
+ *
+ * Returns FALSE if the property is absent (upstream udisks2 without FIDO2
+ * support) — no behaviour change in that case.
+ */
+static gboolean
+has_fido2_token (UDisksEncrypted *encrypted)
+{
+  GVariant *prop;
+  gboolean found = FALSE;
+
+  prop = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (encrypted),
+                                           "EnrolledTokenTypes");
+  if (prop != NULL)
+    {
+      GVariantIter iter;
+      const gchar *type;
+
+      g_variant_iter_init (&iter, prop);
+      while (g_variant_iter_next (&iter, "&s", &type))
+        {
+          if (g_strcmp0 (type, "systemd-fido2") == 0)
+            {
+              found = TRUE;
+              break;
+            }
+        }
+      g_variant_unref (prop);
+    }
+
+  return found;
+}
+
+/*
+ * unlock_with_tokens_cb:
+ *
+ * Callback for the async UnlockWithTokens D-Bus call.
+ *
+ *  - Success              → mirror unlock_cb() success path → do_mount()
+ *  - TokenRequiresPin     → show PIN dialog (once) → retry via do_unlock_with_tokens()
+ *  - TokenNotFound / any  → fall through to the standard passphrase do_unlock()
+ */
+static void
+unlock_with_tokens_cb (GObject      *source_object,
+                       GAsyncResult *res,
+                       gpointer      user_data)
+{
+  GTask *task = G_TASK (user_data);
+  MountData *data = g_task_get_task_data (task);
+  GVfsUDisks2Volume *volume = g_task_get_source_object (task);
+  GVariant *ret;
+  GError *error = NULL;
+
+  ret = g_dbus_proxy_call_finish (G_DBUS_PROXY (source_object), res, &error);
+
+  if (ret != NULL)
+    {
+      /* Success — same path as unlock_cb() after a successful Unlock() */
+      gchar *cleartext_device = NULL;
+      UDisksObject *object;
+
+      g_variant_get (ret, "(o)", &cleartext_device);
+      g_variant_unref (ret);
+
+      ensure_autoclear (task);
+
+      gvfs_udisks2_volume_monitor_update (volume->monitor);
+
+      object = udisks_client_peek_object (
+          gvfs_udisks2_volume_monitor_get_udisks_client (volume->monitor),
+          cleartext_device);
+
+      g_free (cleartext_device);
+
+      data->filesystem_to_mount = object != NULL ? udisks_object_get_filesystem (object) : NULL;
+      if (data->filesystem_to_mount == NULL)
+        {
+          g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED,
+                                   _("The unlocked device does not have a recognizable file system on it"));
+          g_object_unref (task);
+          return;
+        }
+
+      do_mount (task);
+      return;
+    }
+
+  /* ---- error path ---- */
+
+  if (g_dbus_error_is_remote_error (error))
+    {
+      gchar *remote = g_dbus_error_get_remote_error (error);
+
+      if (g_strcmp0 (remote, "org.freedesktop.UDisks2.Error.TokenRequiresPin") == 0
+          && !data->pin_prompted)
+        {
+          /* A PIN-requiring token is enrolled but we haven't asked yet. */
+          gchar *message;
+
+          g_clear_error (&error);
+          g_free (remote);
+
+          data->pin_prompted = TRUE;
+
+          if (data->mount_operation == NULL)
+            {
+              g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED,
+                                       _("A PIN is required to access the security key but no mount operation was provided"));
+              g_object_unref (task);
+              return;
+            }
+
+          data->mount_operation_reply_handler_id =
+            g_signal_connect (data->mount_operation,
+                              "reply",
+                              G_CALLBACK (on_fido2_pin_operation_reply),
+                              task);
+          data->mount_operation_aborted_handler_id =
+            g_signal_connect (data->mount_operation,
+                              "aborted",
+                              G_CALLBACK (on_mount_operation_aborted),
+                              task);
+
+          /* Translators: %s is the description of the encrypted volume */
+          message = g_strdup_printf (_("Authentication Required\n"
+                                       "Enter the PIN for your security key to access \xe2\x80\x9c%s\xe2\x80\x9d."),
+                                     data->desc_of_encrypted_to_unlock);
+
+          g_signal_emit_by_name (data->mount_operation,
+                                 "ask-password",
+                                 message,
+                                 NULL,  /* default user */
+                                 NULL,  /* default domain */
+                                 G_ASK_PASSWORD_NEED_PASSWORD);
+          g_free (message);
+          return;
+        }
+
+      g_free (remote);
+    }
+
+  /* TokenNotFound, second TokenRequiresPin (user already entered a PIN that
+   * didn't help), or any other failure — fall through to the standard
+   * passphrase unlock so the user always has an escape hatch. */
+  g_clear_error (&error);
+  do_unlock (task);
+}
+
+/*
+ * on_fido2_pin_operation_reply:
+ *
+ * Reply handler connected to GMountOperation after TokenRequiresPin.
+ * Reads the PIN entered by the user and retries do_unlock_with_tokens().
+ */
+static void
+on_fido2_pin_operation_reply (GMountOperation       *mount_operation,
+                               GMountOperationResult  result,
+                               gpointer               user_data)
+{
+  GTask *task = G_TASK (user_data);
+  MountData *data = g_task_get_task_data (task);
+
+  /* Disconnect both handlers before doing anything else */
+  if (data->mount_operation_reply_handler_id != 0)
+    {
+      g_signal_handler_disconnect (data->mount_operation,
+                                   data->mount_operation_reply_handler_id);
+      data->mount_operation_reply_handler_id = 0;
+    }
+  if (data->mount_operation_aborted_handler_id != 0)
+    {
+      g_signal_handler_disconnect (data->mount_operation,
+                                   data->mount_operation_aborted_handler_id);
+      data->mount_operation_aborted_handler_id = 0;
+    }
+
+  if (result != G_MOUNT_OPERATION_HANDLED)
+    {
+      if (result == G_MOUNT_OPERATION_ABORTED)
+        g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED,
+                                 "PIN dialog aborted");
+      else
+        g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                                 "Expected G_MOUNT_OPERATION_HANDLED but got %d", result);
+      g_object_unref (task);
+      return;
+    }
+
+  g_free (data->fido2_pin);
+  data->fido2_pin = g_strdup (g_mount_operation_get_password (mount_operation));
+
+  do_unlock_with_tokens (task);
+}
+
+/*
+ * do_unlock_with_tokens:
+ *
+ * Issues the UnlockWithTokens D-Bus call via the existing UDisksEncrypted
+ * proxy. Uses raw g_dbus_proxy_call() so that no compile-time dependency on
+ * the forked udisks2 headers is needed — degrades gracefully if the method
+ * is absent (upstream udisks2).
+ *
+ * Passes data->fido2_pin as the "pin" option on retries.
+ */
+static void
+do_unlock_with_tokens (GTask *task)
+{
+  MountData *data = g_task_get_task_data (task);
+  GVariantBuilder builder;
+
+  g_variant_builder_init (&builder, G_VARIANT_TYPE_VARDICT);
+
+  if (data->mount_operation == NULL)
+    g_variant_builder_add (&builder, "{sv}",
+                           "auth.no_user_interaction",
+                           g_variant_new_boolean (TRUE));
+
+  if (data->fido2_pin != NULL)
+    g_variant_builder_add (&builder, "{sv}",
+                           "pin",
+                           g_variant_new_string (data->fido2_pin));
+
+  g_dbus_proxy_call (G_DBUS_PROXY (data->encrypted_to_unlock),
+                     "UnlockWithTokens",
+                     g_variant_new ("(@a{sv})", g_variant_builder_end (&builder)),
+                     G_DBUS_CALL_FLAGS_NONE,
+                     -1,
+                     g_task_get_cancellable (task),
+                     unlock_with_tokens_cb,
+                     task);
+}
+
 
 
 #ifdef HAVE_KEYRING
@@ -1701,7 +1959,10 @@ gvfs_udisks2_volume_mount (GVolume             *_volume,
             }
           data->uuid_of_encrypted_to_unlock = udisks_block_dup_id_uuid (block);
 
-          do_unlock (task);
+          if (has_fido2_token (data->encrypted_to_unlock))
+            do_unlock_with_tokens (task);
+          else
+            do_unlock (task);
           return;
         }
 
