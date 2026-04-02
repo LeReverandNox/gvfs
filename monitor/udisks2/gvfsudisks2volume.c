@@ -1182,6 +1182,10 @@ static void on_fido2_pin_operation_reply (GMountOperation       *mount_operation
 static void on_mount_operation_aborted (GMountOperation *mount_operation,
                                         gpointer         user_data);
 
+/* D-Bus error names for FIDO2 token unlock (org.freedesktop.UDisks2.Error.*) */
+#define UDISKS2_ERROR_TOKEN_REQUIRES_PIN  "org.freedesktop.UDisks2.Error.TokenRequiresPin"
+#define UDISKS2_ERROR_TOKEN_NOT_FOUND     "org.freedesktop.UDisks2.Error.TokenNotFound"
+
 /*
  * has_fido2_token:
  *
@@ -1210,6 +1214,7 @@ has_fido2_token (UDisksEncrypted *encrypted)
           if (g_strcmp0 (type, "systemd-fido2") == 0)
             {
               found = TRUE;
+              g_debug ("gvfsudisks2volume: FIDO2 token enrolled on encrypted volume");
               break;
             }
         }
@@ -1250,6 +1255,8 @@ unlock_with_tokens_cb (GObject      *source_object,
       g_variant_get (ret, "(o)", &cleartext_device);
       g_variant_unref (ret);
 
+      g_debug ("gvfsudisks2volume: UnlockWithTokens succeeded, cleartext device: %s", cleartext_device);
+
       ensure_autoclear (task);
 
       gvfs_udisks2_volume_monitor_update (volume->monitor);
@@ -1279,12 +1286,13 @@ unlock_with_tokens_cb (GObject      *source_object,
     {
       gchar *remote = g_dbus_error_get_remote_error (error);
 
-      if (g_strcmp0 (remote, "org.freedesktop.UDisks2.Error.TokenRequiresPin") == 0
+      if (g_strcmp0 (remote, UDISKS2_ERROR_TOKEN_REQUIRES_PIN) == 0
           && !data->pin_prompted)
         {
           /* A PIN-requiring token is enrolled but we haven't asked yet. */
           gchar *message;
 
+          g_debug ("gvfsudisks2volume: TokenRequiresPin — prompting user for PIN");
           g_clear_error (&error);
           g_free (remote);
 
@@ -1330,6 +1338,10 @@ unlock_with_tokens_cb (GObject      *source_object,
   /* TokenNotFound, second TokenRequiresPin (user already entered a PIN that
    * didn't help), or any other failure — fall through to the standard
    * passphrase unlock so the user always has an escape hatch. */
+  g_debug ("gvfsudisks2volume: UnlockWithTokens failed (%s), falling back to passphrase",
+           g_dbus_error_is_remote_error (error)
+             ? g_dbus_error_get_remote_error (error)
+             : error->message);
   g_clear_error (&error);
   do_unlock (task);
 }
@@ -1395,6 +1407,9 @@ do_unlock_with_tokens (GTask *task)
 {
   MountData *data = g_task_get_task_data (task);
   GVariantBuilder builder;
+
+  g_debug ("gvfsudisks2volume: calling UnlockWithTokens (pin=%s)",
+           data->fido2_pin ? "yes" : "no");
 
   g_variant_builder_init (&builder, G_VARIANT_TYPE_VARDICT);
 
@@ -1960,7 +1975,20 @@ gvfs_udisks2_volume_mount (GVolume             *_volume,
           data->uuid_of_encrypted_to_unlock = udisks_block_dup_id_uuid (block);
 
           if (has_fido2_token (data->encrypted_to_unlock))
-            do_unlock_with_tokens (task);
+            {
+              if (data->mount_operation != NULL)
+                {
+                  gchar *message;
+                  /* Translators: %s is the description of the encrypted volume */
+                  message = g_strdup_printf (_("Insert or touch your security key to unlock \xe2\x80\x9c%s\xe2\x80\x9d."),
+                                             data->desc_of_encrypted_to_unlock);
+                  g_signal_emit_by_name (data->mount_operation,
+                                         "show-unmount-progress",
+                                         message, (gint64) -1, (gint64) 0);
+                  g_free (message);
+                }
+              do_unlock_with_tokens (task);
+            }
           else
             do_unlock (task);
           return;
